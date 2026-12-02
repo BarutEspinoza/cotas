@@ -4,7 +4,7 @@ Responde siempre en **español** al usuario (lo ha pedido explícitamente). Cód
 
 ## Qué es
 Aplicación de escritorio (Tkinter, Windows) que ayuda a **inspeccionar planos de proveedores**. Abre uno o varios PDF, detecta las cotas (dimensiones), las marca sobre el plano con una **etiqueta con nomenclatura + flecha**, y genera:
-- un **Word** (`<nombre>.docx`) con el plano marcado, una tabla de mediciones rastreable por ID, notas técnicas con lista de estado, y bloques propios (textos/imágenes), y
+- un **Word** (`<nombre>.docx`) con el plano marcado, una tabla de mediciones rastreable por ID y bloques propios (textos/imágenes), y
 - un **PDF marcado** (`<nombre> - plano.pdf`).
 
 Contexto del usuario: ingeniero de producto; prepara reportes de liberación de componentes / modificación de producto para proveedores. Antes lo hacía a mano en PowerPoint. Quiere que sirva para **cualquier plano**, no solo uno.
@@ -25,7 +25,7 @@ Si al editar una cota cambia su tipo, se renumera (`next_label`).
 4. **Notas técnicas**: `Sheet`, `text_lines`, `parse_notes`, `detect_notes`, `read_note_area`.
 5. **Reporte (plantilla Taurus)**: constantes `TEMPLATE_*`, colores `HEADER_BLUE`/`BAND_BLUE`/`BORDER_BLUE`; `footer_text`, `cover_pages`, `styled_table`/`styled_row`, `legend`, `brand_header`, `brand_footer`, `status_cell` (lista Released/Rejected/Pending/Fix to Released), `Block`, `default_blocks`, `sync_blocks`, `table_rows`, `export` (Word + PDF marcado).
    - Formato tomado de `taurus-template-ing.pdf` (2026-12-02): carta vertical; sección 1 = portada a página completa (plantilla o PDF del usuario) sin márgenes; sección 2 = encabezado (logo + "Engineering & Innovation / Product Evaluation"), pie "<iniciales> - <DÍA, D DE MES DE AAAA> –>" + número de página desde 1.
-   - Por hoja: "Measurements" + tabla (ID, 2D Drawing, Tolerance, Min, Max, Physical dimension, Status, Comments; mínimo 16 filas) + leyenda, y el plano **en la misma página**; las notas técnicas ("Technical requirements") van en página aparte después del plano.
+   - Por hoja: "Measurements" + tabla (ID, 2D Drawing, Tolerance, Min, Max, Physical dimension, Status, Comments; mínimo 16 filas) + leyenda, y el plano **en la misma página**. Las notas técnicas se leen y editan en la app pero **no salen en el Word** (decisión del usuario, 2026-12-02); siguen visibles en el plano marcado.
    - La portada siempre es el primer bloque (no se mueve ni se quita). Fuentes de marca: Rubik / Uni Sans (si faltan en la PC, Word las sustituye).
 6. **UI**: `App` (ventana principal), `ask_block`, `load_image`, `Composer` (vista previa).
 

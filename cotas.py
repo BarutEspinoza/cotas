@@ -1095,15 +1095,6 @@ def export(document, sheets, destination, blocks, cover=None, sources=(), initia
                 pix = page.get_pixmap(matrix=fitz.Matrix(3, 3), alpha=False)
                 pix.save(path)
                 picture(path, fit_inches(pix, usable - 0.25, 4.85))
-                if sheet.notes:
-                    title = section_title(report, "Technical requirements")
-                    title.paragraph_format.page_break_before = True
-                    widths = (0.6, 5.8, 1.08)
-                    checklist = styled_table(report, ("ID", "Requirement", "Status"), widths)
-                    for number, note in enumerate(sheet.notes, 1):
-                        cells = styled_row(checklist, widths, (f"N{number:02d}", note, None), number % 2 == 1, left=(1,))
-                        cells[0].paragraphs[0].runs[0].bold = True
-                        status_cell(cells[2])
             elif block.kind in ("text", "image"):
                 heading(block.title or ("Image" if block.kind == "image" else "Notes"))
                 if block.kind == "image" and block.image is not None:
@@ -1855,9 +1846,7 @@ class Composer:
                 rows, _ = table_rows(sheet, self.app.document, block.sheet)
                 lines = [f"{'ID':<5}{'Cota':<14}{'Tol.':<10}{'Mín':>9}{'Máx':>9}   Observaciones"]
                 lines += [f"{v[0]:<5}{v[1]:<14}{v[2]:<10}{v[3]:>9}{v[4]:>9}   {v[7]}" for _, v in rows]
-                if sheet.notes:
-                    lines += ["", "Notas técnicas:"] + [f"N{n:02d}  {note}" for n, note in enumerate(sheet.notes, 1)]
-                self.hint.set("Tabla de mediciones de esta hoja (en el Word lleva lista de estado; las notas técnicas van después del plano).")
+                self.hint.set("Tabla de mediciones de esta hoja (en el Word lleva lista de estado).")
             else:
                 lines = [block.title, ""] + block.text.splitlines()
                 self.hint.set("Texto libre. Usa Editar texto para cambiarlo.")
