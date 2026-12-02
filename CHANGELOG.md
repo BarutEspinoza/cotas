@@ -25,3 +25,6 @@ Aviso "OCR no disponible": Tesseract es un programa aparte. `find_tesseract` bus
 
 ## 6. Traspaso
 Todo el desarrollo se guardó en este repo con `CLAUDE.md` (contexto, arquitectura, lecciones, pendientes) para continuar en Claude Code.
+
+## 7. Plantilla Taurus del reporte (2026-12-02, ORCHESTRATOR_22)
+El usuario entregó `taurus-template-ing.pdf` (portada + ejemplo de hoja). El Word pasa de A4 horizontal a carta vertical con: portada Taurus por omisión (`plantilla/portada.png`; el botón Portada la reemplaza), encabezado con logo, tabla azul con filas alternas y 16 filas mínimo, leyenda, plano debajo de la tabla en la misma hoja, notas técnicas en hoja aparte, y pie con iniciales (campo nuevo en la barra), fecha en español y número de página. Se quitaron Zona y Tipo de la tabla del Word (no están en la plantilla). Encabezados corregidos: "hikness" → "Tolerance", "Phisycal" → "Physical"; leyenda en inglés ("Linear"). El PDF marcado ahora inicia con la portada. Prueba nueva: `tests/export_check.py`.

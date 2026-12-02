@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 import csv
+from datetime import date
 from dataclasses import dataclass, field
 from pathlib import Path
 import tkinter as tk
@@ -679,7 +680,116 @@ def read_note_area(page, area, executable):
 STATUS_VALUES = ("Released", "Rejected", "Pending", "Fix to Released")
 
 
+# ---------------------------------------------------------------------------
+# Plantilla del reporte (Taurus, carta vertical, en inglés)
+#   Portada a página completa, encabezado con logo y "Engineering & Innovation /
+#   Product Evaluation", tabla de mediciones azul con filas alternas, plano
+#   debajo y pie con iniciales, fecha y número de página.
+# ---------------------------------------------------------------------------
+TEMPLATE_DIR = Path(__file__).resolve().parent / "plantilla"
+TEMPLATE_COVER = TEMPLATE_DIR / "portada.png"
+TEMPLATE_LOGO = TEMPLATE_DIR / "logo.png"
+PAGE_WIDTH, PAGE_HEIGHT = 8.5, 11.0
+MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 0.5, 0.95, 1.0
+HEADER_BLUE, BAND_BLUE, BORDER_BLUE, TITLE_BLUE = "4472C4", "D9E2F3", "8EAADB", "2F5496"
+BRAND_FONT, BRAND_FONT_LIGHT = "Uni Sans", "Rubik"
+MEASURE_TITLES = ("ID", "2D\nDrawing\n(mm)", "Tolerance\n(mm)", "Min\n(mm)", "Max\n(mm)",
+                  "Physical\ndimension\n(mm)", "Status", "Comments")
+MEASURE_WIDTHS = (0.61, 0.62, 0.66, 0.6, 0.6, 0.66, 1.08, 2.62)
+MIN_TABLE_ROWS = 16
+DAYS = ("LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO")
+MONTHS = ("ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE",
+          "OCTUBRE", "NOVIEMBRE", "DICIEMBRE")
+
+
+def footer_text(initials, day=None):
+    """Texto del pie como en la plantilla: 'BE - MIÉRCOLES, 8 DE ABRIL DE 2026 –>'."""
+    day = day or date.today()
+    stamp = f"{DAYS[day.weekday()]}, {day.day} DE {MONTHS[day.month - 1]} DE {day.year}"
+    initials = initials.strip().upper()
+    return f"{initials} - {stamp} –>" if initials else f"{stamp} –>"
+
+
+def cover_pages(cover):
+    """Imágenes de la portada: el PDF elegido por el usuario o la portada de la plantilla."""
+    if cover:
+        with fitz.open(cover) as pdf:
+            pages = []
+            for page in pdf:
+                pix = page.get_pixmap(matrix=fitz.Matrix(2.5, 2.5), alpha=False)
+                pages.append(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
+            return pages
+    return [Image.open(TEMPLATE_COVER).convert("RGB")]
+
+
+def rgb_hex(rgb):
+    return RGBColor(*(round(channel * 255) for channel in rgb))
+
+
+def shade(cell, color):
+    properties = cell._tc.get_or_add_tcPr()
+    fill = OxmlElement("w:shd")
+    fill.set(qn("w:val"), "clear")
+    fill.set(qn("w:color"), "auto")
+    fill.set(qn("w:fill"), color)
+    properties.append(fill)
+
+
+def cell_borders(cell, **sides):
+    """sides: top/left/bottom/right = (color, grosor en octavos de punto)."""
+    properties = cell._tc.get_or_add_tcPr()
+    borders = OxmlElement("w:tcBorders")
+    for side, (color, size) in sides.items():
+        line = OxmlElement(f"w:{side}")
+        line.set(qn("w:val"), "single")
+        line.set(qn("w:sz"), str(size))
+        line.set(qn("w:color"), color)
+        borders.append(line)
+    properties.append(borders)
+
+
+def table_borders(table, color, size=4):
+    properties = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        line = OxmlElement(f"w:{side}")
+        if color:
+            line.set(qn("w:val"), "single")
+            line.set(qn("w:sz"), str(size))
+            line.set(qn("w:color"), color)
+        else:
+            line.set(qn("w:val"), "nil")
+        borders.append(line)
+    properties.append(borders)
+
+
+def middle(cell):
+    properties = cell._tc.get_or_add_tcPr()
+    align = OxmlElement("w:vAlign")
+    align.set(qn("w:val"), "center")
+    properties.append(align)
+
+
+def compact(paragraph, alignment=WD_ALIGN_PARAGRAPH.CENTER):
+    paragraph.alignment = alignment
+    paragraph.paragraph_format.space_before = Pt(0)
+    paragraph.paragraph_format.space_after = Pt(0)
+    paragraph.paragraph_format.line_spacing = 1.0
+    return paragraph
+
+
+def write(cell, text, size=11, bold=False, color=None, alignment=WD_ALIGN_PARAGRAPH.CENTER):
+    paragraph = compact(cell.paragraphs[0], alignment)
+    run = paragraph.add_run(text)
+    run.font.size = Pt(size)
+    run.bold = bold
+    if color is not None:
+        run.font.color.rgb = color
+    return run
+
+
 def status_cell(cell):
+    """Lista desplegable Released/Rejected/Pending/Fix to Released con 'Pending' por omisión."""
     control = OxmlElement("w:sdt")
     properties = OxmlElement("w:sdtPr")
     menu = OxmlElement("w:dropDownList")
@@ -691,57 +801,136 @@ def status_cell(cell):
     properties.append(menu)
     control.append(properties)
     content = OxmlElement("w:sdtContent")
-    run = cell.paragraphs[0].add_run("Pending")
+    run = write(cell, "Pending")
     content.append(run._r)
     control.append(content)
     cell.paragraphs[0]._p.append(control)
 
 
-def repeat_header(table):
-    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
-
-
-def sized_table(report, titles, widths):
+def styled_table(report, titles, widths):
+    """Tabla con el estilo de la plantilla: encabezado azul, texto blanco y bordes azul claro."""
     table = report.add_table(rows=1, cols=len(titles))
-    table.style = "Light Shading Accent 1"
+    table.alignment = 1  # centrada
     table.autofit = False
-    repeat_header(table)
+    table_borders(table, BORDER_BLUE)
+    header = table.rows[0]
+    header._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
     for column, width in zip(table.columns, widths):
         column.width = Inches(width)
-    for cell, width, title in zip(table.rows[0].cells, widths, titles):
+    for cell, width, title in zip(header.cells, widths, titles):
         cell.width = Inches(width)
-        cell.text = title
+        shade(cell, HEADER_BLUE)
+        cell_borders(cell, top=(HEADER_BLUE, 4), left=(HEADER_BLUE, 4), bottom=(HEADER_BLUE, 4),
+                     right=(HEADER_BLUE, 4))
+        middle(cell)
+        lines = title.split("\n")
+        write(cell, lines[0], 8, True, RGBColor(255, 255, 255))
+        for line in lines[1:]:
+            run = compact(cell.add_paragraph()).add_run(line)
+            run.font.size, run.bold, run.font.color.rgb = Pt(8), True, RGBColor(255, 255, 255)
     return table
 
 
-def add_row(table, widths, values):
+def styled_row(table, widths, values, banded, left=()):
     row = table.add_row()
     row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
-    for cell, width, value in zip(row.cells, widths, values):
+    for column, (cell, width, value) in enumerate(zip(row.cells, widths, values)):
         cell.width = Inches(width)
-        if value is not None:
-            cell.text = value
+        middle(cell)
+        if banded:
+            shade(cell, BAND_BLUE)
+        alignment = WD_ALIGN_PARAGRAPH.LEFT if column in left else WD_ALIGN_PARAGRAPH.CENTER
+        if value is None:
+            compact(cell.paragraphs[0], alignment)
+        else:
+            write(cell, value, 11 if column not in left else 10, alignment=alignment)
     return row.cells
 
 
-def legend(report):
+def section_title(report, text):
     paragraph = report.add_paragraph()
-    paragraph.add_run("Nomenclatura / Nomenclature: ").bold = True
+    paragraph.paragraph_format.space_before = Pt(0)
+    paragraph.paragraph_format.space_after = Pt(2)
+    run = paragraph.add_run(text)
+    run.font.name, run.font.size, run.font.color.rgb = "Calibri Light", Pt(16), RGBColor.from_string(TITLE_BLUE)
+    return paragraph
+
+
+def legend(report):
+    paragraph = compact(report.add_paragraph())
+    paragraph.paragraph_format.space_before = Pt(3)
+    paragraph.paragraph_format.space_after = Pt(4)
     for index, (kind, (name, rgb, _)) in enumerate(KINDS.items()):
-        run = paragraph.add_run(f"{kind}## = {name}")
-        run.bold = True
-        run.font.color.rgb = RGBColor(*(round(channel * 255) for channel in rgb))
+        run = paragraph.add_run(f"{kind}## = {name.split(' / ')[-1]}")
+        run.font.name, run.font.size, run.font.color.rgb = BRAND_FONT, Pt(8), rgb_hex(rgb)
         if index < len(KINDS) - 1:
-            paragraph.add_run("   ·   ")
-    report.add_paragraph(
-        "Zona / Zone: cuadrícula del plano, filas A–F de arriba hacia abajo y columnas 1–8 de izquierda a derecha. "
-        "/ Drawing grid, rows A–F top to bottom, columns 1–8 left to right."
-    ).runs[0].font.size = Pt(8.5)
+            run = paragraph.add_run("   ·   ")
+            run.font.name, run.font.size = BRAND_FONT, Pt(8)
 
 
-MEASURE_TITLES = ("ID", "Zona / Zone", "Tipo / Type", "Cota / Drawing", "Tol.", "Mín / Min", "Máx / Max",
-                  "Medida / Actual", "Estado / Status", "Observaciones / Comments")
-MEASURE_WIDTHS = (0.55, 0.55, 1.05, 1.1, 0.85, 0.7, 0.7, 1.15, 1.25, 2.7)
+def page_field(paragraph):
+    """Campo PAGE de Word (número de página)."""
+    run = paragraph.add_run()
+    for kind, text in (("begin", None), (None, " PAGE "), ("separate", None), (None, "1"), ("end", None)):
+        if kind:
+            element = OxmlElement("w:fldChar")
+            element.set(qn("w:fldCharType"), kind)
+        elif text == "1":
+            element = OxmlElement("w:t")
+            element.text = text
+        else:
+            element = OxmlElement("w:instrText")
+            element.set(qn("xml:space"), "preserve")
+            element.text = text
+        run._r.append(element)
+    run.font.name, run.font.size = BRAND_FONT, Pt(12)
+    return run
+
+
+def brand_header(section):
+    """Encabezado: logo a la izquierda; 'Engineering & Innovation / Product Evaluation' a la derecha."""
+    header = section.header
+    header.is_linked_to_previous = False
+    usable = PAGE_WIDTH - 2 * MARGIN_X
+    table = header.add_table(rows=1, cols=2, width=Inches(usable))
+    table.autofit = False
+    table_borders(table, None)
+    left, right = table.rows[0].cells
+    for column, cell, width in zip(table.columns, (left, right), (2.4, usable - 2.4)):
+        column.width = cell.width = Inches(width)
+    compact(left.paragraphs[0], WD_ALIGN_PARAGRAPH.LEFT).add_run().add_picture(str(TEMPLATE_LOGO), width=Inches(1.69))
+    paragraph = compact(right.paragraphs[0], WD_ALIGN_PARAGRAPH.RIGHT)
+    paragraph.paragraph_format.space_before = Pt(10)
+    run = paragraph.add_run("Engineering & Innovation")
+    run.font.name, run.font.size, run.font.color.rgb = BRAND_FONT_LIGHT, Pt(12), RGBColor.from_string("595959")
+    run = compact(right.add_paragraph(), WD_ALIGN_PARAGRAPH.RIGHT).add_run("Product Evaluation")
+    run.font.name, run.font.size, run.bold = BRAND_FONT, Pt(12), True
+    # Word exige un párrafo después de una tabla en el encabezado; se deja mínimo.
+    compact(header.paragraphs[0]).paragraph_format.line_spacing = Pt(1)
+    header._element.append(header.paragraphs[0]._p)
+
+
+def brand_footer(section, text):
+    """Pie: iniciales y fecha a la izquierda; número de página en una esquina con líneas."""
+    footer = section.footer
+    footer.is_linked_to_previous = False
+    usable = PAGE_WIDTH - 2 * MARGIN_X
+    table = footer.add_table(rows=1, cols=3, width=Inches(usable))
+    table.autofit = False
+    table_borders(table, None)
+    left, number, edge = table.rows[0].cells
+    for column, cell, width in zip(table.columns, (left, number, edge), (usable - 0.75, 0.42, 0.33)):
+        column.width = cell.width = Inches(width)
+    paragraph = compact(left.paragraphs[0], WD_ALIGN_PARAGRAPH.LEFT)
+    run = paragraph.add_run(text)
+    run.font.name, run.font.size = BRAND_FONT, Pt(11)
+    cell_borders(number, left=("000000", 10), bottom=("000000", 10))
+    paragraph = compact(number.paragraphs[0])
+    paragraph.paragraph_format.space_before = Pt(8)
+    page_field(paragraph)
+    compact(edge.paragraphs[0])
+    compact(footer.paragraphs[0]).paragraph_format.line_spacing = Pt(1)
+    footer._element.append(footer.paragraphs[0]._p)
 
 
 @dataclass
@@ -754,32 +943,31 @@ class Block:
     image: Image.Image | None = None
 
 
-def default_blocks(sheets, cover):
-    blocks = [Block("cover")] if cover else []
+def default_blocks(sheets, cover=None):
+    """La portada (de la plantilla o la elegida) siempre va primero; luego tabla y plano de cada hoja."""
+    blocks = [Block("cover")]
     for index, sheet in enumerate(sheets):
         if sheet.included:
-            blocks += [Block("drawing", index), Block("table", index)]
+            blocks += [Block("table", index), Block("drawing", index)]
     return blocks
 
 
-def sync_blocks(blocks, sheets, cover):
-    """Conserva los bloques del usuario y agrega o quita los de planos y portada que cambiaron."""
-    kept = [b for b in blocks if (b.kind == "cover" and cover)
-            or (b.kind in ("drawing", "table") and 0 <= b.sheet < len(sheets) and sheets[b.sheet].included)
+def sync_blocks(blocks, sheets, cover=None):
+    """Conserva los bloques del usuario y agrega o quita los de planos que cambiaron. La portada queda primero."""
+    kept = [b for b in blocks if (b.kind in ("drawing", "table") and 0 <= b.sheet < len(sheets) and sheets[b.sheet].included)
             or b.kind in ("text", "image")]
-    if cover and not any(b.kind == "cover" for b in kept):
-        kept.insert(0, Block("cover"))
+    kept.insert(0, Block("cover"))
     for index, sheet in enumerate(sheets):
         if not sheet.included:
             continue
-        for kind in ("drawing", "table"):
+        for kind in ("table", "drawing"):
             if not any(b.kind == kind and b.sheet == index for b in kept):
                 kept.append(Block(kind, index))
     return kept
 
 
 def table_rows(sheet, document, index):
-    """Filas de la tabla de mediciones: (marca, valores, observaciones) y si usó tolerancia general."""
+    """Filas de la tabla de mediciones: (marca, valores) y si usó tolerancia general."""
     placed = {mark.label for mark, *_ in layout(document[index], sheet.marks)}
     rows, general_used = [], False
     for mark in sorted(sheet.marks, key=lambda m: (list(KINDS).index(m.kind), m.label)):
@@ -787,13 +975,13 @@ def table_rows(sheet, document, index):
         general_used |= general
         notes = []
         if not mark.verified:
-            notes.append("Revisar lectura / Verify reading")
+            notes.append("Verify reading")
         if mark.label not in placed:
-            notes.append("Sin etiqueta en plano / No label space")
+            notes.append("No label space on drawing")
         rows.append((mark, (
-            mark.label, mark.zone, KINDS[mark.kind][0].split(" / ")[0], mark.value,
-            tolerance + (" *" if general else ""), fmt(low) if low is not None else "",
-            fmt(high) if high is not None else "", "", None, " · ".join(notes),
+            mark.label, mark.value, tolerance + (" *" if general else ""),
+            fmt(low) if low is not None else "", fmt(high) if high is not None else "",
+            "", None, " · ".join(notes),
         )))
     return rows, general_used
 
@@ -802,106 +990,127 @@ def fit_inches(pix, max_width, max_height):
     return Inches(min(max_width, max_height * pix.width / pix.height))
 
 
-def export(document, sheets, destination, blocks, cover=None, sources=()):
+def export(document, sheets, destination, blocks, cover=None, sources=(), initials="", day=None):
     pdf_path = destination.with_name(destination.stem + " - plano.pdf")
     if any(pdf_path.resolve() == source.resolve() for source in sources):
         raise ValueError("Elige otro nombre para conservar los PDF de entrada.")
     if not any(sheet.included for sheet in sheets):
         raise ValueError("Incluye al menos una hoja.")
     report = Document()
-    section = report.sections[0]
-    section.page_width, section.page_height = Inches(11.7), Inches(8.3)
-    section.left_margin = section.right_margin = Inches(0.55)
-    section.top_margin = section.bottom_margin = Inches(0.5)
     report.styles["Normal"].font.name = "Calibri"
-    report.styles["Normal"].font.size = Pt(10)
-    report.styles["Title"].font.color.rgb = RGBColor.from_string("163B70")
-    state = {"started": False, "break": False}
+    report.styles["Normal"].font.size = Pt(11)
+    usable = PAGE_WIDTH - 2 * MARGIN_X
+    covers = cover_pages(cover)
 
-    def begin():
-        state["break"] = state["started"]
-        state["started"] = True
-
-    def mark_start(paragraph):
-        if state["break"]:
-            paragraph.paragraph_format.page_break_before = True
-            state["break"] = False
-        return paragraph
-
-    def heading(text, level):
-        return mark_start(report.add_heading(text, level))
-
-    def picture(path, width):
-        report.add_picture(str(path), width=width)
-        paragraph = report.paragraphs[-1]
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        return mark_start(paragraph)
+    # Sección 1: portada a página completa, sin márgenes, encabezado ni pie.
+    section = report.sections[0]
+    section.page_width, section.page_height = Inches(PAGE_WIDTH), Inches(PAGE_HEIGHT)
+    for side in ("left_margin", "right_margin", "top_margin", "bottom_margin", "header_distance", "footer_distance"):
+        setattr(section, side, Inches(0))
+    state = {"started": False, "break": False, "last": None}
 
     with fitz.open() as output, tempfile.TemporaryDirectory() as directory:
-        if cover:
+        folder = Path(directory)
+        for number, image in enumerate(covers):
+            path = folder / f"portada{number}.png"
+            image.save(path)
+            wide, tall = image.size
+            width = min(PAGE_WIDTH, (PAGE_HEIGHT - 0.02) * wide / tall)
+            paragraph = compact(report.add_paragraph())
+            paragraph.add_run().add_picture(str(path), width=Inches(width))
+            paragraph.paragraph_format.page_break_before = bool(number)
+            page = output.new_page(width=PAGE_WIDTH * 72, height=PAGE_WIDTH * 72 * tall / wide)
+            page.insert_image(page.rect, filename=str(path))
+        if cover:  # el PDF marcado conserva la portada del usuario en vectores
+            output.delete_pages(range(len(output)))
             with fitz.open(cover) as pdf:
                 output.insert_pdf(pdf)
+        # Mueve el salto de sección al párrafo de la portada para no dejar una hoja en blanco.
+        last_cover = report.paragraphs[-1]
+        report.add_section()
+        content = report.sections[-1]
+        break_paragraph = report.paragraphs[-1]._p
+        last_cover._p.get_or_add_pPr().append(break_paragraph.pPr.sectPr)
+        break_paragraph.getparent().remove(break_paragraph)
+        content.left_margin = content.right_margin = Inches(MARGIN_X)
+        content.top_margin, content.bottom_margin = Inches(MARGIN_TOP), Inches(MARGIN_BOTTOM)
+        content.header_distance, content.footer_distance = Inches(0.3), Inches(0.35)
+        numbering = OxmlElement("w:pgNumType")
+        numbering.set(qn("w:start"), "1")
+        content._sectPr.append(numbering)
+        brand_header(content)
+        brand_footer(content, footer_text(initials, day))
+
+        def begin(block):
+            same_page = (block.kind == "drawing" and state["last"] is not None
+                         and state["last"].kind == "table" and state["last"].sheet == block.sheet)
+            state["break"] = state["started"] and not same_page
+            state["started"] = True
+            state["last"] = block
+
+        def mark_start(paragraph):
+            if state["break"]:
+                paragraph.paragraph_format.page_break_before = True
+                state["break"] = False
+            return paragraph
+
+        def picture(path, width):
+            paragraph = compact(report.add_paragraph())
+            paragraph.add_run().add_picture(str(path), width=width)
+            return mark_start(paragraph)
+
+        def heading(text):
+            return mark_start(section_title(report, text))
+
         for block in blocks:
             sheet = sheets[block.sheet] if block.sheet >= 0 else None
-            if sheet is not None and not sheet.included:
+            if block.kind == "cover" or (sheet is not None and not sheet.included):
                 continue
-            begin()
-            path = Path(directory) / "vista.png"
-            if block.kind == "cover" and cover:
-                with fitz.open(cover) as pdf:
-                    for number, page in enumerate(pdf):
-                        if number:
-                            begin()
-                        pix = page.get_pixmap(matrix=fitz.Matrix(2.5, 2.5), alpha=False)
-                        pix.save(path)
-                        picture(path, fit_inches(pix, 10.5, 7.1))
+            begin(block)
+            path = folder / "vista.png"
+            if block.kind == "table":
+                heading("Measurements")
+                table = styled_table(report, MEASURE_TITLES, MEASURE_WIDTHS)
+                rows, general_used = table_rows(sheet, document, block.sheet)
+                for position, (mark, values) in enumerate(rows):
+                    cells = styled_row(table, MEASURE_WIDTHS, values, position % 2 == 0, left=(7,))
+                    status_cell(cells[6])
+                    run = cells[0].paragraphs[0].runs[0]
+                    run.bold, run.font.color.rgb = True, rgb_hex(KINDS[mark.kind][1])
+                for position in range(len(rows), MIN_TABLE_ROWS):
+                    styled_row(table, MEASURE_WIDTHS, [None] * len(MEASURE_TITLES), position % 2 == 0)
+                legend(report)
+                if general_used:
+                    note = compact(report.add_paragraph())
+                    run = note.add_run("* General tolerance from the drawing (no tolerance stated on the dimension).")
+                    run.font.size = Pt(8)
             elif block.kind == "drawing":
                 index = block.sheet
                 marks = sorted(sheet.marks, key=lambda mark: (list(KINDS).index(mark.kind), mark.label))
                 output.insert_pdf(document, from_page=index, to_page=index)
                 page = output[-1]
                 annotate(page, marks)
-                heading(sheet.name, 0)
-                pending = sum(not mark.verified for mark in marks)
-                counts = " · ".join(f"{sum(m.kind == kind for m in marks)} {kind}" for kind in KINDS
-                                    if any(m.kind == kind for m in marks))
-                report.add_paragraph(f"Hoja / Sheet {sheet.page_number} · {len(marks)} cotas / dimensions "
-                                     f"({counts}) · {pending} por revisar / to review")
-                legend(report)
+                if state["break"]:
+                    heading(f"Drawing · {sheet.name} · {sheet.page_number}")
                 pix = page.get_pixmap(matrix=fitz.Matrix(3, 3), alpha=False)
                 pix.save(path)
-                picture(path, fit_inches(pix, 10.5, 5.2))
-            elif block.kind == "table":
-                heading(f"Mediciones / Measurements · {sheet.name} · {sheet.page_number}", 1)
-                report.add_paragraph("Usa la unidad del plano. / Use the unit shown on the drawing.")
-                table = sized_table(report, MEASURE_TITLES, MEASURE_WIDTHS)
-                rows, general_used = table_rows(sheet, document, block.sheet)
-                for mark, values in rows:
-                    cells = add_row(table, MEASURE_WIDTHS, values)
-                    status_cell(cells[8])
-                    run = cells[0].paragraphs[0].runs[0]
-                    run.bold = True
-                    run.font.color.rgb = RGBColor(*(round(channel * 255) for channel in KINDS[mark.kind][1]))
-                if general_used:
-                    report.add_paragraph(
-                        "* Tolerancia general del plano (cota sin tolerancia indicada). "
-                        "/ General tolerance from the drawing (no tolerance stated on the dimension)."
-                    ).runs[0].font.size = Pt(8.5)
+                picture(path, fit_inches(pix, usable - 0.25, 4.85))
                 if sheet.notes:
-                    report.add_heading("Notas técnicas / Technical notes", 2)
-                    widths = (0.55, 8.45, 1.6)
-                    checklist = sized_table(report, ("ID", "Requisito / Requirement", "Estado / Status"), widths)
+                    title = section_title(report, "Technical requirements")
+                    title.paragraph_format.page_break_before = True
+                    widths = (0.6, 5.8, 1.08)
+                    checklist = styled_table(report, ("ID", "Requirement", "Status"), widths)
                     for number, note in enumerate(sheet.notes, 1):
-                        cells = add_row(checklist, widths, (f"N{number:02d}", note, None))
+                        cells = styled_row(checklist, widths, (f"N{number:02d}", note, None), number % 2 == 1, left=(1,))
+                        cells[0].paragraphs[0].runs[0].bold = True
                         status_cell(cells[2])
             elif block.kind in ("text", "image"):
-                heading(block.title or ("Imagen / Image" if block.kind == "image" else "Notas / Notes"), 1)
+                heading(block.title or ("Image" if block.kind == "image" else "Notes"))
                 if block.kind == "image" and block.image is not None:
                     block.image.convert("RGB").save(path)
                     wide, tall = block.image.size
-                    box = (10.5, 5.2 if block.text.strip() else 6.2)
-                    report.add_picture(str(path), width=Inches(min(box[0], box[1] * wide / tall)))
-                    report.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    box = (usable, 7.6 if block.text.strip() else 8.4)
+                    picture(path, Inches(min(box[0], box[1] * wide / tall)))
                 for line in block.text.splitlines():
                     report.add_paragraph(line)
         output.save(pdf_path)
@@ -951,6 +1160,9 @@ class App:
             ttk.Button(top, text=title, command=action).pack(side="left", padx=3)
         key = ttk.Frame(top)
         key.pack(side="right")
+        self.initials = tk.StringVar(value="BE")
+        ttk.Entry(top, textvariable=self.initials, width=5).pack(side="right", padx=(2, 10))
+        ttk.Label(top, text="Iniciales / Initials").pack(side="right")
         for kind, (name, _, color) in KINDS.items():
             tk.Label(key, text=f"{kind} {name.split(' / ')[0]}", fg=color, font=("Arial", 9, "bold")).pack(side="left", padx=5)
         picker = ttk.Frame(root, padding=(8, 0, 8, 6))
@@ -1362,7 +1574,8 @@ class App:
         self.refresh()
 
     def choose_cover(self):
-        if self.cover and messagebox.askyesno("Portada", f"Ya hay una portada ({self.cover.name}).\n¿Quitarla?"):
+        if self.cover and messagebox.askyesno(
+                "Portada", f"Ya hay una portada ({self.cover.name}).\n¿Quitarla y volver a la portada de la plantilla?"):
             self.cover = None
             self.cover_button.config(text="Portada / Cover PDF")
             self.blocks = sync_blocks(self.blocks, self.sheets, None)
@@ -1403,7 +1616,8 @@ class App:
         ):
             return
         try:
-            pdf_path = export(self.document, self.sheets, destination, self.blocks, self.cover, self.sources)
+            pdf_path = export(self.document, self.sheets, destination, self.blocks, self.cover, self.sources,
+                              self.initials.get())
         except (OSError, RuntimeError, ValueError) as error:
             messagebox.showerror("Error al exportar", str(error))
             return
@@ -1524,7 +1738,7 @@ class Composer:
     def move(self, delta):
         index = self.current()
         blocks = self.app.blocks
-        if index is None or not 0 <= index + delta < len(blocks):
+        if index is None or not 0 <= index + delta < len(blocks) or "cover" in (blocks[index].kind, blocks[index + delta].kind):
             return
         blocks[index], blocks[index + delta] = blocks[index + delta], blocks[index]
         self.fill(index + delta)
@@ -1535,7 +1749,8 @@ class Composer:
             return
         block = self.app.blocks[index]
         if block.kind == "cover":
-            messagebox.showinfo("Portada", "Quita la portada con el botón Portada de la ventana principal.", parent=self.window)
+            messagebox.showinfo("Portada", "La portada siempre va al inicio. Cámbiala con el botón Portada de la ventana principal.",
+                                parent=self.window)
             return
         del self.app.blocks[index]
         self.fill(index)
@@ -1621,12 +1836,12 @@ class Composer:
             self.draw_labels(block)
             self.hint.set("Arrastra una etiqueta para colocarla donde quieras; doble clic la regresa a su lugar automático.")
         elif block.kind == "cover":
-            with fitz.open(self.app.cover) as pdf:
-                page = pdf[0]
-                scale = min(width / page.rect.width, height / page.rect.height)
-                pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-                self.put_image(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
-                self.hint.set(f"Portada: {pdf.page_count} página(s) al inicio del Word y del PDF marcado.")
+            pages = cover_pages(self.app.cover)
+            image = pages[0].copy()
+            image.thumbnail((width, height))
+            self.put_image(image)
+            source = self.app.cover.name if self.app.cover else "plantilla Taurus"
+            self.hint.set(f"Portada ({source}): {len(pages)} página(s) al inicio del Word y del PDF marcado.")
         elif block.kind == "image" and block.image is not None:
             image = block.image.copy()
             image.thumbnail((width, max(1, height - 70)))
@@ -1638,11 +1853,11 @@ class Composer:
             sheet = self.app.sheets[block.sheet] if block.sheet >= 0 else None
             if block.kind == "table":
                 rows, _ = table_rows(sheet, self.app.document, block.sheet)
-                lines = [f"{'ID':<5}{'Zona':<6}{'Cota':<14}{'Tol.':<10}{'Mín':>9}{'Máx':>9}   Observaciones"]
-                lines += [f"{v[0]:<5}{v[1]:<6}{v[3]:<14}{v[4]:<10}{v[5]:>9}{v[6]:>9}   {v[9]}" for _, v in rows]
+                lines = [f"{'ID':<5}{'Cota':<14}{'Tol.':<10}{'Mín':>9}{'Máx':>9}   Observaciones"]
+                lines += [f"{v[0]:<5}{v[1]:<14}{v[2]:<10}{v[3]:>9}{v[4]:>9}   {v[7]}" for _, v in rows]
                 if sheet.notes:
                     lines += ["", "Notas técnicas:"] + [f"N{n:02d}  {note}" for n, note in enumerate(sheet.notes, 1)]
-                self.hint.set("Tabla de mediciones y notas técnicas de esta hoja (en el Word llevan lista de estado).")
+                self.hint.set("Tabla de mediciones de esta hoja (en el Word lleva lista de estado; las notas técnicas van después del plano).")
             else:
                 lines = [block.title, ""] + block.text.splitlines()
                 self.hint.set("Texto libre. Usa Editar texto para cambiarlo.")

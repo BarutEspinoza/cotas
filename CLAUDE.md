@@ -9,7 +9,7 @@ Aplicación de escritorio (Tkinter, Windows) que ayuda a **inspeccionar planos d
 
 Contexto del usuario: ingeniero de producto; prepara reportes de liberación de componentes / modificación de producto para proveedores. Antes lo hacía a mano en PowerPoint. Quiere que sirva para **cualquier plano**, no solo uno.
 
-Archivos: `cotas.py` (todo el código), `Arrancador.bat` (crea `.venv`, instala `requirements.txt`, instala Tesseract con winget si falta, lanza la app), `requirements.txt`, `tests/`.
+Archivos: `cotas.py` (todo el código), `plantilla/` (portada y logo Taurus del reporte), `Arrancador.bat` (crea `.venv`, instala `requirements.txt`, instala Tesseract con winget si falta, lanza la app), `requirements.txt`, `tests/`.
 
 ## Nomenclatura (decisión del usuario: "alguna nomenclatura" porque hay muchas cotas parecidas)
 Prefijo por tipo + consecutivo por tipo, en orden de lectura, **único en todo el lote**:
@@ -23,7 +23,10 @@ Si al editar una cota cambia su tipo, se renumera (`next_label`).
    - Luego **visión por componentes**: `text_groups` borra líneas largas (Hough) y agrupa glifos; `read_group` endereza cada grupo (`minAreaRect`), prueba 0°/180°, reconoce **`Ø` y `±` por forma** (`symbol_of`, huecos y barras), y manda solo los tramos de dígitos a Tesseract (`run_tesseract`, whitelist `SEGMENT_CHARACTERS`).
 3. **Etiquetas**: `connect`, `layout` (coloca etiqueta evitando dibujo y otras etiquetas; respeta `Mark.manual`), `annotate` (dibuja sobre el PDF).
 4. **Notas técnicas**: `Sheet`, `text_lines`, `parse_notes`, `detect_notes`, `read_note_area`.
-5. **Reporte**: `Block`, `default_blocks`, `sync_blocks`, `table_rows`, `export` (Word + PDF marcado), `status_cell` (lista desplegable Released/Rejected/Pending/Fix to Released).
+5. **Reporte (plantilla Taurus)**: constantes `TEMPLATE_*`, colores `HEADER_BLUE`/`BAND_BLUE`/`BORDER_BLUE`; `footer_text`, `cover_pages`, `styled_table`/`styled_row`, `legend`, `brand_header`, `brand_footer`, `status_cell` (lista Released/Rejected/Pending/Fix to Released), `Block`, `default_blocks`, `sync_blocks`, `table_rows`, `export` (Word + PDF marcado).
+   - Formato tomado de `taurus-template-ing.pdf` (2026-12-02): carta vertical; sección 1 = portada a página completa (plantilla o PDF del usuario) sin márgenes; sección 2 = encabezado (logo + "Engineering & Innovation / Product Evaluation"), pie "<iniciales> - <DÍA, D DE MES DE AAAA> –>" + número de página desde 1.
+   - Por hoja: "Measurements" + tabla (ID, 2D Drawing, Tolerance, Min, Max, Physical dimension, Status, Comments; mínimo 16 filas) + leyenda, y el plano **en la misma página**; las notas técnicas ("Technical requirements") van en página aparte después del plano.
+   - La portada siempre es el primer bloque (no se mueve ni se quita). Fuentes de marca: Rubik / Uni Sans (si faltan en la PC, Word las sustituye).
 6. **UI**: `App` (ventana principal), `ask_block`, `load_image`, `Composer` (vista previa).
 
 ## Flujo de uso
@@ -32,6 +35,7 @@ Giro: `App.rotate` usa `page.set_rotation` y transforma marcas, etiquetas movida
 
 ## Cómo probar (sin Windows)
 - Detección: `python tests/detect_check.py plano.pdf` (no requiere tkinter).
+- Plantilla del reporte sin OCR: `python3.12 tests/export_check.py plano.pdf [portada.pdf]` → `out/Plantilla.docx` con cotas de ejemplo y fecha fija.
 - Interfaz completa: `xvfb-run -a python3.12 tests/gui_smoke.py plano.pdf [rotate_first|rotate_after]` (requiere `python3-tk` y `xvfb`; en el entorno de desarrollo se usó `/usr/bin/python3.12`, el `python3` por defecto era 3.13 sin tkinter). Genera `out/Prueba.docx` y `out/Prueba - plano.pdf`.
 - Convertir el docx a PDF con `soffice --headless --convert-to pdf` y mirar las páginas es la forma de verificar el Word.
 - Plano de referencia: `TX9988006` (Techxin, aspa/soporte). **Esperado: 16 cotas** (9 L, 2 D, 5 R), ~5 s, sin falsos positivos: `Ø10`, `2-Ø6.2`, `125`, `74`, `52±0.1`, `16`, `1.5`, `0.8`, `100`, `572±1`, `606±1`, `R80.9`, `R90.5`, `R20.4`, `R456`, `R10`. Los PDF/DOCX no se versionan (`.gitignore`): pídelos al usuario.
@@ -53,5 +57,5 @@ Giro: `App.rotate` usa `page.set_rotation` y transforma marcas, etiquetas movida
 
 ## Reglas al modificar
 - No subir planos de proveedores ni reportes generados al repo (confidenciales).
-- Mantener textos de UI y del reporte **bilingües "Español / English"** como están.
+- Mantener textos de UI **bilingües "Español / English"**. El reporte sigue la plantilla Taurus **en inglés** (decisión del usuario, 2026-12-02); la fecha del pie va en español como en la plantilla.
 - Antes de cerrar un cambio: correr ambos tests y revisar el Word convertido a PDF.
