@@ -9,7 +9,7 @@ Aplicación de escritorio (Tkinter, Windows) que ayuda a **inspeccionar planos d
 
 Contexto del usuario: ingeniero de producto; prepara reportes de liberación de componentes / modificación de producto para proveedores. Antes lo hacía a mano en PowerPoint. Quiere que sirva para **cualquier plano**, no solo uno.
 
-Archivos: `cotas.py` (todo el código), `plantilla/` (portada y logo Taurus del reporte), `Arrancador.bat` (crea `.venv`, instala `requirements.txt`, instala Tesseract con winget si falta, lanza la app), `requirements.txt`, `tests/`.
+Archivos: `cotas.py` (todo el código), `plantilla/` (portada y logo Taurus del reporte), `.github/workflows/exe-windows.yml` (compila `Cotas.exe` con PyInstaller en Windows, con Tesseract incluido en `tesseract/` junto al exe; se descarga como artefacto `Cotas-Windows`), `Arrancador.bat` (crea `.venv`, instala `requirements.txt`, instala Tesseract con winget si falta, lanza la app), `requirements.txt`, `tests/`.
 
 ## Nomenclatura (decisión del usuario: "alguna nomenclatura" porque hay muchas cotas parecidas)
 Prefijo por tipo + consecutivo por tipo, en orden de lectura, **único en todo el lote**:

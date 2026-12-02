@@ -31,3 +31,6 @@ El usuario entregó `taurus-template-ing.pdf` (portada + ejemplo de hoja). El Wo
 
 ## 8. Sin tabla de notas técnicas en el Word (2026-12-02)
 A pedido del usuario se quitó la tabla "Technical requirements" (N## con estado) del Word. Las notas siguen en la app.
+
+## 9. Cotas.exe (2026-12-02)
+Flujo de GitHub Actions en Windows: PyInstaller (carpeta con `Cotas.exe`) + Tesseract incluido. `find_tesseract` busca primero el incluido; la plantilla se lee desde `sys._MEIPASS` en el exe.

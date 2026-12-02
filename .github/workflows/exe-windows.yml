@@ -1,0 +1,47 @@
+# Compila Cotas.exe para Windows (PyInstaller) con Tesseract incluido.
+# El resultado se descarga como artefacto "Cotas-Windows" en la página de la ejecución.
+name: Cotas.exe para Windows
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["cotas.py", "plantilla/**", "requirements.txt", ".github/workflows/exe-windows.yml"]
+  workflow_dispatch:
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Tesseract OCR
+        run: choco install tesseract -y --no-progress
+      - name: Prueba de exportación con la plantilla
+        shell: pwsh
+        run: |
+          python -c "import fitz; d=fitz.open(); p=d.new_page(width=842, height=595); p.insert_text((100,100),'Prueba'); d.save('prueba.pdf')"
+          python tests/export_check.py prueba.pdf
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --windowed --name Cotas --add-data "plantilla;plantilla" cotas.py
+          Copy-Item -Recurse "C:\Program Files\Tesseract-OCR" "dist\Cotas\tesseract"
+          & "dist\Cotas\tesseract\tesseract.exe" --version
+      - name: Verificar que abre
+        shell: pwsh
+        run: |
+          $app = Start-Process "dist\Cotas\Cotas.exe" -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "Cotas.exe se cerró al arrancar (código $($app.ExitCode))" }
+          Stop-Process -Id $app.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cotas-Windows
+          path: dist/Cotas
+          retention-days: 30

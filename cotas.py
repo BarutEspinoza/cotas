@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import csv
@@ -187,6 +188,10 @@ def fmt(number):
 # Detección / Detection
 # ---------------------------------------------------------------------------
 def find_tesseract():
+    # Versión .exe: Tesseract viene incluido en la carpeta "tesseract" junto a Cotas.exe.
+    bundled = Path(sys.executable).parent / "tesseract" / "tesseract.exe"
+    if getattr(sys, "frozen", False) and bundled.exists():
+        return str(bundled)
     found = shutil.which("tesseract")
     if found:
         return found
@@ -686,7 +691,7 @@ STATUS_VALUES = ("Released", "Rejected", "Pending", "Fix to Released")
 #   Product Evaluation", tabla de mediciones azul con filas alternas, plano
 #   debajo y pie con iniciales, fecha y número de página.
 # ---------------------------------------------------------------------------
-TEMPLATE_DIR = Path(__file__).resolve().parent / "plantilla"
+TEMPLATE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "plantilla"
 TEMPLATE_COVER = TEMPLATE_DIR / "portada.png"
 TEMPLATE_LOGO = TEMPLATE_DIR / "logo.png"
 PAGE_WIDTH, PAGE_HEIGHT = 8.5, 11.0
