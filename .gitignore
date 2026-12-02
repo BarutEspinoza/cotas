@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+# Planos de proveedores y reportes generados: no se versionan
+*.pdf
+*.docx
+out/
